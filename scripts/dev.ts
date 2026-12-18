@@ -45,6 +45,26 @@ symlinkSync(distDir, linkPath, "dir");
 
 // Run an isolated nested GNOME Shell with its own session D-Bus and XDG directories, while still
 // reading the host's system D-Bus (org.freedesktop.systemd1) read-only.
+// Keep XDG_*_HOME, GSETTINGS_BACKEND, and DCONF_PROFILE in the env passed *before*
+// dbus-run-session so dbus-daemon and any D-Bus-activated services inherit them:
+// - GSETTINGS_BACKEND=keyfile stores GSettings in `${configHome}/glib-2.0/settings/keyfile`,
+//   avoiding dconf-service and preventing writes to `~/.config/dconf/user` or the host's
+//   `$XDG_RUNTIME_DIR/dconf/user` shared-memory file (XDG_RUNTIME_DIR stays shared for --devkit's
+//   host Wayland socket).
+// - DCONF_PROFILE=/dev/null blocks direct libdconf access to the host dconf database.
+// - GIO_USE_VFS=local prevents gvfsd activation against `$XDG_RUNTIME_DIR/gvfs`.
+const devEnv: NodeJS.ProcessEnv = {
+  ...process.env,
+  XDG_DATA_HOME: dataHome,
+  XDG_CONFIG_HOME: configHome,
+  XDG_CACHE_HOME: cacheHome,
+  XDG_STATE_HOME: stateHome,
+  GSETTINGS_BACKEND: "keyfile",
+  DCONF_PROFILE: "/dev/null",
+  GIO_USE_VFS: "local",
+};
+delete devEnv.DBUS_SESSION_BUS_ADDRESS;
+
 const shellCmd = [
   "gsettings set org.gnome.shell disable-user-extensions false",
   `gsettings set org.gnome.shell enabled-extensions "['${uuid}']"`,
@@ -54,13 +74,7 @@ const shellCmd = [
 const result = spawnSync("dbus-run-session", ["--", "sh", "-c", shellCmd], {
   cwd: rootDir,
   stdio: "inherit",
-  env: {
-    ...process.env,
-    XDG_DATA_HOME: dataHome,
-    XDG_CONFIG_HOME: configHome,
-    XDG_CACHE_HOME: cacheHome,
-    XDG_STATE_HOME: stateHome,
-  },
+  env: devEnv,
 });
 
 if (result.error !== undefined) {
