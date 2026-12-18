@@ -1,0 +1,49 @@
+/* Fallback stylesheet for session modes without a light/dark variant (matches dark). */
+.bootc-update-cluster-icon {
+  color: -st-accent-color;
+}
+
+.bootc-update-item {
+  padding: 11px;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  background-color: st-mix(#ffffff, #36363a, 5%);
+}
+
+.bootc-update-item > StBoxLayout {
+  spacing: 12px;
+}
+
+.bootc-update-item-chip {
+  padding: 0.682em;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.bootc-update-item-icon {
+  icon-size: 1.091em;
+}
+
+.bootc-update-item-text {
+  spacing: 2px;
+}
+
+.bootc-update-item-title {
+  font-size: 1em;
+  font-weight: 700;
+}
+
+.bootc-update-item-subtitle {
+  font-size: 0.818em;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* 3-class specificity beats GNOME 51's `.quick-settings .button { padding: 10.5px; }`. */
+.quick-settings .bootc-update-item .button.bootc-update-restart {
+  height: 2.455em;
+  min-height: 0;
+  padding: 0 1.227em;
+  border-radius: 999px;
+  font-weight: 700;
+}

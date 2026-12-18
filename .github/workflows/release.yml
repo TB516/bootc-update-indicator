@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e2b3e30e3f52c1e92 # v5.5.0
+
+      - name: Verify tag matches package and extension version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          expected="${TAG_NAME#v}"
+          pkg_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+          ext_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("metadata.json", "utf8"))["version-name"]')"
+          if [ "$pkg_version" != "$expected" ] || [ "$ext_version" != "$expected" ]; then
+            echo "Tag $TAG_NAME does not match package.json ($pkg_version) or metadata.json ($ext_version)" >&2
+            exit 1
+          fi
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check
+
+      - name: Validate GSettings schema
+        run: |
+          if ! command -v glib-compile-schemas >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y libglib2.0-bin
+          fi
+          glib-compile-schemas --strict --dry-run schemas
+
+      - run: pnpm pack:ext
+
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" \
+            dist/bootc-update-indicator@tb516.github.io.shell-extension.zip \
+            --draft \
+            --title "$TAG_NAME" \
+            --generate-notes

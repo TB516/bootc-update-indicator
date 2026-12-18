@@ -1,0 +1,36 @@
+{
+  "name": "bootc-update-indicator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GNOME Shell extension that indicates when a bootc or OSTree OS update is staged for the next reboot",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "rm -rf dist/extension && tsc && cp metadata.json stylesheet*.css dist/extension/ && mkdir -p dist/extension/schemas && cp schemas/*.gschema.xml dist/extension/schemas/",
+    "dev": "node scripts/dev.ts",
+    "pack:ext": "pnpm build && rm -f dist/bootc-update-indicator@tb516.github.io.shell-extension.zip && (cd dist/extension && zip -rq ../bootc-update-indicator@tb516.github.io.shell-extension.zip .)",
+    "check": "oxlint --type-check && tsc --project scripts/tsconfig.json --noEmit && oxfmt --check",
+    "fix": "oxlint --fix && oxfmt"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
+    "@girs/adw-1": "^5.6.0",
+    "@girs/atk-1.0": "^5.6.0",
+    "@girs/clutter-51": "^5.6.0",
+    "@girs/gio-2.0": "^5.6.0",
+    "@girs/gjs": "^5.6.0",
+    "@girs/glib-2.0": "^5.6.0",
+    "@girs/gnome-shell": "^51.0.1",
+    "@girs/gobject-2.0": "^5.6.0",
+    "@girs/gtk-4.0": "^5.6.0",
+    "@girs/st-51": "^5.6.0",
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  }
+}

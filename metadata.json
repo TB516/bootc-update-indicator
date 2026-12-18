@@ -1,0 +1,9 @@
+{
+  "uuid": "bootc-update-indicator@tb516.github.io",
+  "name": "bootc Update Indicator",
+  "description": "Indicates in Quick Settings when a bootc or OSTree OS update is staged for the next reboot.",
+  "shell-version": ["51"],
+  "version-name": "1.0.0",
+  "settings-schema": "org.gnome.shell.extensions.bootc-update-indicator",
+  "url": "https://github.com/TB516/bootc-update-indicator"
+}
