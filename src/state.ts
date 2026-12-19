@@ -3,15 +3,19 @@ export interface UpdateState {
   readonly stagedAt: Temporal.Instant | null;
 }
 
-export interface FinalizeUnitStatus {
-  readonly activeState: string;
-  readonly activeEnterTimestamp: Temporal.Instant | null;
+export interface StagedDeploymentFile {
+  readonly modifiedAt: Temporal.Instant | null;
+}
+
+export interface BackendStatus {
+  readonly finalizeActiveState: string;
+  // null until the backend has finished staging and written its staged-deployment file.
+  readonly stagedFile: StagedDeploymentFile | null;
 }
 
 export interface SystemdUpdateSnapshot {
-  readonly bootcFinalize: FinalizeUnitStatus;
-  readonly ostreeFinalize: FinalizeUnitStatus;
-  readonly bootcFetchActiveState: string;
+  readonly composefs: BackendStatus;
+  readonly ostree: BackendStatus;
 }
 
 export const INITIAL_UPDATE_STATE: UpdateState = {
@@ -26,30 +30,15 @@ export function instantFromMicroseconds(microseconds: number): Temporal.Instant 
   return Temporal.Instant.fromEpochNanoseconds(BigInt(Math.trunc(microseconds)) * 1000n);
 }
 
-// bootc starts its finalize unit while bootc-fetch-apply-updates is still pulling, so an
-// activating or active fetch suppresses readiness until staging finishes.
+// bootc starts its finalize unit before it pulls the new image, so an active finalize unit
+// alone doesn't mean an update is staged. The staged-deployment file is only written once
+// staging finishes, and its mtime is when the update became ready.
 export function evaluateUpdateState(snapshot: SystemdUpdateSnapshot): UpdateState {
-  if (
-    snapshot.bootcFetchActiveState === "activating" ||
-    snapshot.bootcFetchActiveState === "active"
-  ) {
-    return INITIAL_UPDATE_STATE;
+  for (const backend of [snapshot.composefs, snapshot.ostree]) {
+    if (backend.finalizeActiveState === "active" && backend.stagedFile !== null) {
+      return { ready: true, stagedAt: backend.stagedFile.modifiedAt };
+    }
   }
-
-  if (snapshot.bootcFinalize.activeState === "active") {
-    return {
-      ready: true,
-      stagedAt: snapshot.bootcFinalize.activeEnterTimestamp,
-    };
-  }
-
-  if (snapshot.ostreeFinalize.activeState === "active") {
-    return {
-      ready: true,
-      stagedAt: snapshot.ostreeFinalize.activeEnterTimestamp,
-    };
-  }
-
   return INITIAL_UPDATE_STATE;
 }
 

@@ -93,6 +93,26 @@ export class Scope {
     });
   }
 
+  // Calls back on any change to the file at path, including creation and deletion. The parent
+  // directory doesn't need to exist yet.
+  fileMonitor(path: string, callback: () => void): void {
+    if (this.#disposed) {
+      return;
+    }
+
+    const monitor = Gio.File.new_for_path(path).monitor_file(
+      Gio.FileMonitorFlags.NONE,
+      this.cancellable,
+    );
+    const handlerId = monitor.connect("changed", () => {
+      callback();
+    });
+    this.add(() => {
+      monitor.disconnect(handlerId);
+      monitor.cancel();
+    });
+  }
+
   spawn(task: Promise<unknown>): void {
     void task.catch((error: unknown) => {
       if (!isCancelledError(error)) {
