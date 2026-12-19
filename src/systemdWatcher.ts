@@ -8,7 +8,7 @@ import {
   instantFromMicroseconds,
   updateStatesEqual,
 } from "./state.js";
-import type { FinalizeUnitStatus, UpdateState } from "./state.js";
+import type { BackendStatus, StagedDeploymentFile, UpdateState } from "./state.js";
 
 const SYSTEMD_BUS_NAME = "org.freedesktop.systemd1";
 const SYSTEMD_PATH = "/org/freedesktop/systemd1";
@@ -17,16 +17,18 @@ const UNIT_INTERFACE = "org.freedesktop.systemd1.Unit";
 const PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties";
 const NO_SUCH_UNIT_ERROR = "org.freedesktop.systemd1.NoSuchUnit";
 
-const BOOTC_FINALIZE = "bootc-finalize-staged.service";
-const OSTREE_FINALIZE = "ostree-finalize-staged.service";
-const BOOTC_FETCH = "bootc-fetch-apply-updates.service";
+// Each backend starts its finalize unit while staging and writes its staged-deployment file
+// (world-readable under /run) once staging finishes.
+const COMPOSEFS_BACKEND = {
+  finalizeUnit: "bootc-finalize-staged.service",
+  stagedFile: "/run/composefs/staged-deployment",
+} as const;
+const OSTREE_BACKEND = {
+  finalizeUnit: "ostree-finalize-staged.service",
+  stagedFile: "/run/ostree/staged-deployment",
+} as const;
 
-const WATCHED_UNITS = [BOOTC_FINALIZE, OSTREE_FINALIZE, BOOTC_FETCH] as const;
-
-const INACTIVE_UNIT: FinalizeUnitStatus = {
-  activeState: "inactive",
-  activeEnterTimestamp: null,
-};
+const BACKENDS = [COMPOSEFS_BACKEND, OSTREE_BACKEND] as const;
 
 function escapeUnitObjectPath(unit: string): string {
   const escaped = unit.replaceAll(/[^A-Za-z0-9]/g, (char) => {
@@ -151,26 +153,64 @@ async function getUnitProperty(
   return reply === null ? null : reply.get_child_value(0).get_variant();
 }
 
-async function readFinalizeUnit(
-  bus: Gio.DBusConnection,
-  unit: string,
+function queryFileInfo(
+  file: Gio.File,
+  attributes: string,
   cancellable: Gio.Cancellable,
-): Promise<FinalizeUnitStatus> {
-  const unitPath = await getUnitPath(bus, unit, cancellable);
-  if (unitPath === null) {
-    return INACTIVE_UNIT;
+): Promise<Gio.FileInfo> {
+  return new Promise((resolve, reject) => {
+    file.query_info_async(
+      attributes,
+      Gio.FileQueryInfoFlags.NONE,
+      GLib.PRIORITY_DEFAULT,
+      cancellable,
+      (_source, result) => {
+        try {
+          resolve(file.query_info_finish(result));
+        } catch (error) {
+          reject(error);
+        }
+      },
+    );
+  });
+}
+
+async function readStagedFile(
+  path: string,
+  cancellable: Gio.Cancellable,
+): Promise<StagedDeploymentFile | null> {
+  let info: Gio.FileInfo;
+  try {
+    info = await queryFileInfo(
+      Gio.File.new_for_path(path),
+      "time::modified,time::modified-usec",
+      cancellable,
+    );
+  } catch (error) {
+    const notFound =
+      error instanceof GLib.Error && error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND);
+    if (!notFound && !isCancelledError(error)) {
+      console.warn(`bootc-update-indicator: reading ${path} failed:`, error);
+    }
+    return null;
   }
 
-  const stateVariant = await getUnitProperty(bus, unitPath, "ActiveState", cancellable);
-  const activeState = stateVariant === null ? "inactive" : stateVariant.get_string()[0];
-  if (activeState !== "active") {
-    return { activeState, activeEnterTimestamp: null };
-  }
+  const modified = info.get_modification_date_time();
+  return {
+    modifiedAt: modified === null ? null : instantFromMicroseconds(modified.to_unix_usec()),
+  };
+}
 
-  const tsVariant = await getUnitProperty(bus, unitPath, "ActiveEnterTimestamp", cancellable);
-  const activeEnterTimestamp =
-    tsVariant === null ? null : instantFromMicroseconds(tsVariant.get_uint64());
-  return { activeState, activeEnterTimestamp };
+async function readBackend(
+  bus: Gio.DBusConnection,
+  backend: (typeof BACKENDS)[number],
+  cancellable: Gio.Cancellable,
+): Promise<BackendStatus> {
+  const [finalizeActiveState, stagedFile] = await Promise.all([
+    readActiveState(bus, backend.finalizeUnit, cancellable),
+    readStagedFile(backend.stagedFile, cancellable),
+  ]);
+  return { finalizeActiveState, stagedFile };
 }
 
 async function readActiveState(
@@ -218,10 +258,9 @@ export function watchSystemdUpdates(
         }
 
         const seq = ++refreshSeq;
-        const [bootcFinalize, ostreeFinalize, bootcFetchActiveState] = await Promise.all([
-          readFinalizeUnit(bus, BOOTC_FINALIZE, scope.cancellable),
-          readFinalizeUnit(bus, OSTREE_FINALIZE, scope.cancellable),
-          readActiveState(bus, BOOTC_FETCH, scope.cancellable),
+        const [composefs, ostree] = await Promise.all([
+          readBackend(bus, COMPOSEFS_BACKEND, scope.cancellable),
+          readBackend(bus, OSTREE_BACKEND, scope.cancellable),
         ]);
 
         if (scope.disposed || seq !== refreshSeq) {
@@ -231,11 +270,7 @@ export function watchSystemdUpdates(
         const isInitial = !initialized;
         initialized = true;
 
-        const nextState = evaluateUpdateState({
-          bootcFinalize,
-          ostreeFinalize,
-          bootcFetchActiveState,
-        });
+        const nextState = evaluateUpdateState({ composefs, ostree });
 
         if (!updateStatesEqual(lastState, nextState)) {
           lastState = nextState;
@@ -247,7 +282,9 @@ export function watchSystemdUpdates(
         scope.spawn(refresh());
       });
 
-      for (const unit of WATCHED_UNITS) {
+      for (const { finalizeUnit: unit, stagedFile } of BACKENDS) {
+        scope.fileMonitor(stagedFile, scheduleRefresh);
+
         const objectPath = escapeUnitObjectPath(unit);
         scope.dbusSignal(
           bus,
